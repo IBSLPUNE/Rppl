@@ -334,6 +334,9 @@ _MARWOOD_ROW = re.compile(
 )
 # any release line at all: a status followed by a quantity - every one of them must be read
 _MARWOOD_ANY = re.compile(r"\b(Firm|Forecast)\s+[\d,]+")
+# a release counted in "Lot": a tooling / PPAP / prototype charge on its own PO, with no part
+# number - not a part to ship. Listed for the user, never turned into schedule quantity.
+_MARWOOD_LOT = re.compile(r"\b(Firm|Forecast)\s+([\d,]+)\s*Lot\b")
 
 
 def _marwood_code(part, line, next_line):
@@ -385,11 +388,27 @@ def parse_marwood_plex(text):
 
 	rows, current, name, loose = [], None, {}, 0
 	plant = None  # ship-to plant of the part group being read
+	tooling = []  # "Lot" lines: charges, not parts (shown to the user, not scheduled)
 	lines = text.splitlines()
 	for idx, line in enumerate(lines):
+		next_line = lines[idx + 1] if idx + 1 < len(lines) else ""
+		lot = _MARWOOD_LOT.search(line)
+		if lot:
+			po = re.match(r"^\s*P\w*\s+(\d{5,7})\b", line)
+			dates = re.findall(_DATE, line)
+			tooling.append(
+				{
+					"po": po.group(1) if po else "",
+					"status": lot.group(1),
+					"qty": _num(lot.group(2)),
+					"due_date": str(_d(dates[-1])) if dates else "",
+					"plant": _marwood_plant(line, next_line) or "",
+				}
+			)
+			current = None  # lines after it belong to no part until the next part line
+			continue
 		part = _MARWOOD_PART.match(line)
 		if part:
-			next_line = lines[idx + 1] if idx + 1 < len(lines) else ""
 			current = _marwood_code(part, line, next_line)
 			plant = _marwood_plant(line, next_line)
 			if planner:
@@ -423,6 +442,8 @@ def parse_marwood_plex(text):
 		"supplier_vendor": vendor.group(1) if vendor else "",
 		"schedule_date": str(when),
 	}
+	if tooling:
+		header["skipped_lines"] = tooling
 	return header, _merge(rows)
 
 

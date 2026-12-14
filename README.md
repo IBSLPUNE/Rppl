@@ -264,6 +264,9 @@ Excel `.xls` (old format) needs the `xlrd` package: `bench pip install xlrd`.
   delivery date. On a later schedule the customer's combined Draft is updated in place; a submitted one is
   left alone / replaced by the same processed-or-not rules as above. Orders made date-wise earlier are not
   touched when you switch to Combined (and the other way round).
+- A submitted order that is **Completed or Closed** is finished: a later schedule never matches it, and its
+  quantity gets a new Draft order (before this, a fully delivered combined order blocked every later schedule).
+  An order that is only part delivered / billed is still left unchanged, with a message.
 
 **UOM.** Schedule quantities are kept in the item's **Stock UOM** (e.g. Nos). The Sales Order line is made in:
 
@@ -296,6 +299,11 @@ Sales Orders are then made **per plant**, with that plant's Shipping Address: De
 (plant, date); Combined = one Draft per plant. Other customers' files print no plant, so nothing changes for them
 (no table, no address, same grouping as before). Quantities of two plants are never added together; Forecast and
 Material Request planning still work per item across plants.
+
+Marwood prints can also carry tooling / PPAP / prototype charges counted in **Lot** with no part number (PO type
+Prototype/Trial). They are listed in a "Charges Not Scheduled" message on upload and never added to the schedule;
+prototype lines that DO have a part number in pcs are read like any other release. (Before this, such a line made
+the Marwood reader give up, the file went to the AI reader, and the plant was lost.)
 
 ## Customers billed in a foreign currency
 

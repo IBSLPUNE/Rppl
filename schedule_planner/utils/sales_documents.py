@@ -260,9 +260,10 @@ def _report_draft_orders(report):
 	if locked:
 		frappe.msgprint(
 			(
-				"<b>{0}</b> date(s) already have a <b>submitted</b> Sales Order that does not match this schedule and "
-				"has already been processed (delivery, invoice, work order, advance payment, closed or on hold), or could "
-				"not be cancelled. They were <b>not changed</b>:<br><br>{1}<br><br>Amend them by hand if needed."
+				"<b>{0}</b> submitted Sales Order(s) do not match this schedule and are already in progress (part "
+				"delivered or billed, work order, advance payment or on hold), or could not be cancelled. They were "
+				"<b>not changed</b> and no new order was made for these dates:<br><br>{1}<br><br>"
+				"Use <b>Update Items</b> on the order, or make a Sales Order by hand, for the difference."
 			).format(
 				len(locked),
 				"<br>".join(
@@ -343,6 +344,44 @@ def _is_processed(so_name):
 	return False
 
 
+def _copy_terms_from_last_order(so, customer):
+	"""Payment Terms Template and Terms & Conditions (with its text, which carries the
+	customer's PO number) of a new schedule Sales Order come from the customer's most recent
+	Sales Order (not cancelled):
+	  1. to the same Shipping Address (plant) holding one of the same items - a part sits
+	     under one PO, so this is the order with the right PO; else
+	  2. to the same Shipping Address; else (no address on the order) the customer's latest.
+	A first order (for that plant) stays blank, and anything already set is kept.
+	Call it after the lines are added."""
+	base = [
+		["Sales Order", "customer", "=", customer],
+		["Sales Order", "docstatus", "<", 2],
+		["Sales Order", "name", "!=", so.name or ""],
+	]
+	if so.get("shipping_address_name"):
+		base.append(["Sales Order", "shipping_address_name", "=", so.shipping_address_name])
+	fields = ["`tabSales Order`.payment_terms_template", "`tabSales Order`.tc_name", "`tabSales Order`.terms"]
+	order_by = "`tabSales Order`.creation desc"
+
+	last = []
+	codes = sorted({d.item_code for d in (so.get("items") or []) if d.item_code})
+	if codes:
+		last = frappe.get_all(
+			"Sales Order",
+			filters=base + [["Sales Order Item", "item_code", "in", codes]],
+			fields=fields,
+			order_by=order_by,
+			limit_page_length=1,
+		)
+	if not last:
+		last = frappe.get_all("Sales Order", filters=base, fields=fields, order_by=order_by, limit_page_length=1)
+	if not last:
+		return
+	for field in ("payment_terms_template", "tc_name", "terms"):
+		if not so.get(field) and last[0].get(field):
+			so.set(field, last[0].get(field))
+
+
 def _shipping_address_display(address):
 	try:
 		from frappe.contacts.doctype.address.address import get_address_display
@@ -391,7 +430,14 @@ def _sync_one_date_so(doc, delivery_date, rows_for_date, company, warehouse, rep
 			draft, doc, delivery_date, new_items, company, warehouse, report, combined, label, address
 		)
 	else:
-		submitted = frappe.db.get_value("Sales Order", dict(match, docstatus=1), "name", order_by="creation desc")
+		# a Completed / Closed order is finished: the schedule's quantity is new demand and gets a
+		# new order (otherwise a combined order, once fully delivered, would block every later schedule)
+		submitted = frappe.db.get_value(
+			"Sales Order",
+			dict(match, docstatus=1, status=["not in", ["Completed", "Closed"]]),
+			"name",
+			order_by="creation desc",
+		)
 		if submitted:
 			# compare in stock UOM: the order line may be in the Sales UOM
 			existing_items = {}
@@ -483,6 +529,7 @@ def _create_sales_order(
 	ctx = _currency_context(doc.customer, company, so.transaction_date)
 	_apply_currency(so, ctx)
 	_append_so_items(so, new_items, warehouse, ctx)
+	_copy_terms_from_last_order(so, doc.customer)
 
 	so.insert(ignore_permissions=True)
 	return _finish_sales_order(so, label or delivery_date, report)
@@ -562,6 +609,7 @@ def _amend_sales_order(
 	ctx = _currency_context(doc.customer, company, amended.transaction_date)
 	_apply_currency(amended, ctx)
 	_append_so_items(amended, new_items, warehouse, ctx, fallback_rates=old_rates)
+	_copy_terms_from_last_order(amended, doc.customer)
 
 	amended.insert(ignore_permissions=True)
 	report.setdefault("replaced", []).append((existing_name, amended.name, label or delivery_date))

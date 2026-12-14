@@ -150,9 +150,31 @@ def build_file_check(original_rows, skipped_parts=None):
 	}
 
 
+def _show_skipped_lines(header):
+	"""Lines a layout reader recognised but did not schedule (e.g. Marwood tooling / PPAP
+	charges in "Lot", which carry no part number): shown, never dropped silently."""
+	lines = header.pop("skipped_lines", None) or []
+	if not lines:
+		return
+	esc = frappe.utils.escape_html
+	body = "<br>".join(
+		f"PO {esc(str(l.get('po') or '-'))} &middot; {esc(str(l.get('plant') or ''))} &middot; "
+		f"{esc(str(l.get('status') or ''))} {flt(l.get('qty')):g} Lot &middot; due {esc(str(l.get('due_date') or ''))}"
+		for l in lines
+	)
+	frappe.msgprint(
+		f"<b>{len(lines)}</b> line(s) in this file are tooling / PPAP / prototype charges counted in "
+		f"<b>Lot</b>, with no part number. They are <b>not</b> added to the schedule or any Sales Order:"
+		f"<br><br>{body}<br><br>Raise them by hand if they need to be billed.",
+		title="Charges Not Scheduled",
+		indicator="orange",
+	)
+
+
 @frappe.whitelist()
 def analyse_schedule_file(file_url, customer):
 	header, rows, schedule_format = file_parsers.extract_header_and_rows(file_url, customer)
+	_show_skipped_lines(header)
 
 	# The file's part numbers are not our item codes. Keep what the file said
 	# in file_part_no, and pre-fill item_code for every part number that
